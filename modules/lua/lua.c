@@ -1848,6 +1848,13 @@ void lua_stack_dump(lua_State *L)
 }
 
 #ifdef CONFIG_R6_LUA
+/* M16.1b (stage m16/m161b): lua_init waits for the end of ml_init (src/init.c ml_started), at most LUA_R6_ML_INIT_MS, then
+ * LUA_R6_ML_END_MS more for the task to end */
+#define LUA_R6_ML_INIT_MS 10000
+#define LUA_R6_ML_END_MS  100
+extern int ml_started;                  /* src/init.c: 1 after ml_init's last statement */
+extern int ml_shutdown_requested;       /* src/tasks.h */
+
 /* M16.0 (spec 3.5): lua_load_task refused at start: an entry in "Scripts" shows why; SET tries again */
 static char lua_r6_nomem_val[32];
 static struct menu_entry lua_r6_nomem_menu[];
@@ -1892,6 +1899,13 @@ static unsigned int lua_init()
     lua_r6_init();
     r6_lua_stat()->t_init = MAX(get_ms_clock(), 1);   /* M16.1 (MK11) */
     lua_r6_prop_init();
+    /* M16.1b (stage m16/m161b, eval_m161 MK2 / Ursache 3 (iii)): lua_load_task only after ml_init has ended, so its stack takes
+     * ml_init's freed 16 KB block of Canon's sys_mem (first fit) instead of the end block in the middle of Canon's start ramp. lua_init
+     * runs in module_task (after the LOADING.LCK and the M7.6 start decision, both unchanged); the autorun starts about 0.6 s later.
+     * ml_started is set as ml_init's last statement; the extra wait lets the task end. Never past a shutdown; at most 10 s */
+    for (int t0 = get_ms_clock(); !ml_started && !ml_shutdown_requested && get_ms_clock() - t0 < LUA_R6_ML_INIT_MS; ) msleep(50);
+    msleep(LUA_R6_ML_END_MS);
+    if (ml_shutdown_requested) return 0;
     if (!lua_r6_load_start()) menu_add("Scripts", lua_r6_nomem_menu, COUNT(lua_r6_nomem_menu));
 #else
     task_create("lua_load_task", 0x1c, 0x10000, lua_load_task, (void*) 0);

@@ -4129,6 +4129,12 @@ void menus_display(
                 bmp_fill(bg, x-1, y+2, icon_spacing+3, 38);
 
             int icon_char = menu->icon ? menu->icon : menu->name[0];
+#if defined(CONFIG_R6) && defined(CONFIG_NO_BFNT)
+            /* R6.190 M16.1b (stage m16/m161b, eval_m161 Ursache 2): a tab without an icon (a script's menu.new{parent = ...}) would be
+             * drawn as its first letter in Canon's bitmap font, which the R6 lacks ("font addr bad", an invisible tab): the script icon,
+             * only for drawing (menu->icon stays 0, menu_first_by_icon as before) */
+            if (!menu->icon && !BFNT_CHAR_CODES) icon_char = ICON_ML_SCRIPT;
+#endif
             int icon_width = bfnt_char_get_width(icon_char);
             int x_ico = x + (icon_spacing - icon_width) / 2 + 1;
             bfnt_draw_char(icon_char, x_ico, y + 2, fg, NO_BG_ERASE);

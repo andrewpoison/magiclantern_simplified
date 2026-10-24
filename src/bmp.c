@@ -1447,6 +1447,11 @@ int bfnt_draw_char(int c, int px, int py, int fg, int bg)
     if (c >= 0 && !bfnt_ok())
     {
         #ifndef PYCPARSER   /* circular dependency */
+        #if defined(CONFIG_R6) && defined(CONFIG_NO_BFNT)
+        /* R6.190 M16.1b (stage m16/m161b, eval_m161 Ursache 2): no Canon bitmap font at all is no bad address: as
+         * bfnt_char_get_width below, the message only when a font table is set */
+        if (BFNT_CHAR_CODES != 0)
+        #endif
         bmp_printf(FONT_SMALL, 0, 0, "font addr bad");
         #endif
         return 0;

@@ -17,6 +17,9 @@
 #define R6API_T2_BOOT_MS     20000   /* Tor 2 commands from scripts / FAKE keys only after this (start check, 5.4, MB-2) */
 #define R6API_STACK_MIN      4096    /* GuiMainTask runs an R6 command directly only with this much stack left (SB-11) */
 #define R6API_POLL_MS        20      /* the waits of the facade */
+/* M16.1b (stage m16/m161b, eval_m161 Ursache 1 / F4; not QEMU variables: QEMU runs with the camera values) */
+#define R6API_MOVIE_CHECK_MS 500     /* movie.start / movie.stop / KEY.REC: the second reading of "dial at Video" this long after the first */
+#define R6API_ZOOM_WAIT_MS   1500    /* lv.zoom: the wait for Canon's lv_dispsize after each magnify pair; no change = Canon refused */
 
 /* the origin mark of the GUI event being handled (src/gui-common.c, spec 2.3); GuiMainTask only */
 enum { R6GO_NONE = 0, R6GO_KEY, R6GO_FAKE, R6GO_SCRIPT };
@@ -43,6 +46,9 @@ uint32_t _r6api_ast_ref(void);                   /* Astro hulls: refusals (scr.j
 /* r6_api.c for lvprobe.c (LVP lines, spec 11) */
 struct r6api_org { uint32_t t; uint8_t task, org, cmd, pad; int32_t arg, res; };
 int  _r6api_org_ring(int i, struct r6api_org * e);   /* i = 0 oldest; returns the count (<= 32) */
+/* M16.1b (eval_m161 F4): each lv.zoom press, Canon's lv_dispsize before it and after the wait, the wait in ms (scr.zoom) */
+struct r6api_zoom { uint32_t t; int16_t want, before, after, ms; };
+int  _r6api_zoom_ring(int i, struct r6api_zoom * e); /* i = 0 oldest; returns the count (<= 8) */
 void _r6api_counts(uint32_t c[8]);               /* scr.cnt: menu, script, fake, key, refused; late, gui_jobs, tvw_end */
 int  _r6api_tvw_end(void);                       /* "Tv writes" at the last script end (-1 none) */
 void _r6api_tids(uint32_t t[3]);                 /* task ids of GuiMainTask, clock_task, r6_iv_task as seen by the hooks (0 = not yet) */

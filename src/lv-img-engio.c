@@ -1133,6 +1133,10 @@ static struct menu_entry dbg_menu[] = {
 };
 #endif
 
+#ifdef CONFIG_R6
+static void __attribute__((noinline)) vignetting_init (void * parm);   /* its own function as before (canon_gate: no new constant) */
+#endif
+
 static void lv_img_init()
 {
     menu_add( "Movie", lv_img_menu, COUNT(lv_img_menu) );
@@ -1141,6 +1145,12 @@ static void lv_img_init()
     menu_add( "Debug", dbg_menu, COUNT(dbg_menu) );
 #endif
 
+#ifdef CONFIG_R6
+    /* R6.190 M16.1b (stage m16/m161b, eval_m161 Ursache 3 (i)): no own task (8 KB of Canon's task memory sys_mem, its freed block a
+     * hole before the later tasks): the table is RAM arithmetic only. Here, before config_load, with the default coefficients; on the
+     * R6 the table is never used (no vignetting menu in the R6 build, vignetting_correction_apply_regs returns for !is_movie_mode()) */
+    vignetting_init(0);
+#endif
 }
 
 static void vignetting_init (void * parm)
@@ -1150,4 +1160,6 @@ static void vignetting_init (void * parm)
 }
 
 INIT_FUNC("lv_img", lv_img_init);
+#ifndef CONFIG_R6
 TASK_CREATE( "vignetting_init", vignetting_init, 0, 0x1e, 0x2000 );
+#endif

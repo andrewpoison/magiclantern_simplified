@@ -294,7 +294,13 @@ static int luaCB_camera_index(lua_State * L)
     // @tfield int mode
     else if(!strcmp(key, "mode"))
     {
+#ifdef CONFIG_R6_LUA
+        /* M16.1b (stage m16/m161b, eval_m161 Ursache 1): on the R6 only PROP_LV_MOVIE_SELECT == 2 shows the dial at Video (shooting_mode
+         * stays 3, is_movie_mode() is never 1); the refusing rule of r6_iv_cam_check */
+        lua_pushinteger(L, (is_movie_mode() || lv_movie_select == LVMS_ENABLE_MOVIE) ? SHOOTMODE_MOVIE : shooting_mode);
+#else
         lua_pushinteger(L, is_movie_mode() ? SHOOTMODE_MOVIE : shooting_mode);
+#endif
     }
     /// Get the current metering mode (see PROP\_METERING\_MODE in property.h).
     ///

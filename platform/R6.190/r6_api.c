@@ -139,6 +139,31 @@ int _r6api_org_ring(int i, struct r6api_org * e)
     return cnt;
 }
 
+/* ======== M16.1b (stage m16/m161b, eval_m161 F4): scr.zoom, each lv.zoom press with Canon's lv_dispsize around it ======== */
+#define R6API_ZOOM_RING 8
+static struct r6api_zoom r6api_zooms[R6API_ZOOM_RING];
+static volatile uint32_t r6api_zoom_n = 0;
+
+static void r6api_zoom_add(int want, int before, int after, int ms)
+{
+    uint32_t k;
+    do k = r6api_zoom_n; while (!r6_cas32(&r6api_zoom_n, k, k + 1));
+    struct r6api_zoom * e = &r6api_zooms[k % R6API_ZOOM_RING];
+    e->t = get_ms_clock();
+    e->want = want;
+    e->before = before;
+    e->after = after;
+    e->ms = ms;
+}
+
+int _r6api_zoom_ring(int i, struct r6api_zoom * e)
+{
+    uint32_t n = r6api_zoom_n;
+    int cnt = n < R6API_ZOOM_RING ? (int) n : R6API_ZOOM_RING;
+    if (e && i >= 0 && i < cnt) *e = r6api_zooms[(n - cnt + i) % R6API_ZOOM_RING];
+    return cnt;
+}
+
 void _r6api_counts(uint32_t c[8]) { for (int i = 0; i < 8; i++) c[i] = r6api_cnt[i]; }
 int _r6api_tvw_end(void) { return r6api_tvw_last; }
 uint32_t _r6api_ast_ref(void) { return r6api_cnt[7]; }
@@ -919,6 +944,9 @@ static int r6api_release(int c)
 
 static int r6api_wait_intent(int limit, char * why, int n)
 {
+    /* M16.1b (review B1, SL-10): also with the mark free, so after the facade's own waits too (the REC check's 500 ms, the magnifier's
+     * waits): no pair and no SetGUIRequestMode once ML shuts down */
+    if (r6api_down()) return r6api_set(why, n, R6API_BUSY, "shutting down");
     int t0 = get_ms_clock();
     while (_r6iv_scr_intent_begin())                          /* the mark is down again while waiting (V2a-10) */
     {
@@ -957,8 +985,29 @@ static void r6api_pair(int press)
     if (rel >= 0) fake_simple_button(rel);
 }
 
-/* 6.3: both indicators of the mode dial at Video (review R3-5: AND; r6_iv_cam_check's OR is the refusing direction) */
-static int r6api_movie_ok(void) { return is_movie_mode() && lv_movie_select == LVMS_ENABLE_MOVIE; }
+/* M16.1b (review B3 / B4): why a REC or magnify pair cannot go out now, 0 = it can. The dial first (a script started from the ML menu
+ * in M reads "mode dial", R6MOV), then the ML menu before live view: Canon holds live view while the ML menu is open, so "no live
+ * view" would name the wrong cause */
+static const char * r6api_lv_why(int movie)
+{
+    if (movie && lv_movie_select != LVMS_ENABLE_MOVIE) return "movie: set the mode dial to Video";
+    if (gui_menu_shown()) return movie ? "movie: close the ML menu" : "zoom: close the ML menu";
+    if (!r6_lv_running()) return movie ? "movie: no live view" : "zoom: no live view";
+    return 0;
+}
+
+/* 6.3, M16.1b (stage m16/m161b, eval_m161 Ursache 1): on the R6 only PROP_LV_MOVIE_SELECT == 2 shows the mode dial at Video;
+ * shooting_mode stays 3 there and is_movie_mode() is never 1 (M7.4 LVP00028, M12.0 eval 6.2, M16.1 gd.movie_lvms), so M16.1's AND of
+ * both (review R3-5) always refused. Video = lv_movie_select 2 with live view running and the ML menu closed, read twice
+ * R6API_MOVIE_CHECK_MS apart in the caller's task (R3-5's concern: a dial turning away); never in a GUI task (R6SG_REC from there
+ * ends GUITASK before this). Returns the refusal's text, 0 = Video both times */
+static const char * r6api_movie_why(void)
+{
+    const char * w = r6api_lv_why(1);
+    if (w) return w;
+    msleep(R6API_MOVIE_CHECK_MS);
+    return r6api_lv_why(1);
+}
 
 int r6_script_gui(uint32_t gen, int op, int arg, int timeout_ms, char * why, int n)
 {
@@ -1002,28 +1051,48 @@ int r6_script_gui(uint32_t gen, int op, int arg, int timeout_ms, char * why, int
         case R6SG_ZOOM:
         {
             if (arg != 1 && arg != 5 && arg != 10) return r6api_set(why, n, R6API_ARG, "zoom: 1, 5 or 10");
+            /* M16.1b (review B4): no magnify pair without live view or with the ML menu open (upstream: "LiveView must be enabled") */
+            const char * w = r6api_lv_why(0);
+            if (w) return r6api_set(why, n, R6API_ARG, w);
             int t0 = get_ms_clock();
             for (int k = 0; k < 3 && lv_dispsize != arg; k++)
             {
                 /* review R2-4 / R3-4: an E8 switch (2.6): the intent mark around each pair, then the settle time; the wait outside it */
                 r = r6api_wait_intent(MAX(lim - (get_ms_clock() - t0), 1), why, n);
                 if (r) return r;
+                if ((w = r6api_lv_why(0))) { _r6iv_scr_intent_end(0); return r6api_set(why, n, R6API_ARG, w); }   /* B4: under the mark */
+                int before = lv_dispsize, tp = get_ms_clock();
                 r6api_pair(BGMT_PRESS_ZOOM_IN);
                 _r6iv_scr_intent_end(R6API_GUI_SETTLE_MS);
-                msleep(300);                                 /* GuiMainTask works the pair off within 300 ms */
+                /* M16.1b (eval_m161 F4, the user's finding): up to R6API_ZOOM_WAIT_MS for Canon's answer. No change: Canon refuses the
+                 * magnifier (AF eye detection / tracking), no further press. A change: 300 ms before the next pair, as M16.1 */
+                while (lv_dispsize == before && get_ms_clock() - tp < R6API_ZOOM_WAIT_MS) msleep(R6API_POLL_MS);
+                int after = lv_dispsize;
+                r6api_zoom_add(arg, before, after, get_ms_clock() - tp);
+                if (after == before)
+                {
+                    /* review B4: the text names the level Canon kept (a refused 10x after 5x stands at 5x); <= 62 characters (why[64]) */
+                    if (why && n > 0) snprintf(why, n, "Canon kept the magnifier at %dx (eye detection / tracking AF?)", after);
+                    return R6API_TIMEOUT;
+                }
+                if (after != arg) msleep(300);
             }
             if (why && n > 0) snprintf(why, n, "zoom %d", lv_dispsize);
             return lv_dispsize == arg ? R6API_OK : R6API_TIMEOUT;
         }
         case R6SG_REC:
-            if (!r6api_movie_ok()) return r6api_set(why, n, R6API_ARG, "movie: set the mode dial to Video");
-            if (gui_menu_shown()) return r6api_set(why, n, R6API_ARG, "movie: close the ML menu");
+        {
+            const char * w = r6api_movie_why();                /* review B3: the dial, the ML menu, live view; twice, 500 ms apart */
+            if (w) return r6api_set(why, n, R6API_ARG, w);
             r = r6api_wait_intent(lim, why, n);
             if (r) return r;
+            /* review B2: the wait above lasts up to lim (an ML picture, a Tor 1 window, ETTR): once more under the mark, right before the pair */
+            if ((w = r6api_lv_why(1))) { _r6iv_scr_intent_end(0); return r6api_set(why, n, R6API_ARG, w); }
             fake_simple_button(0x2D);                          /* movie REC press / release (gui.h); no wait, state unknown (A2) */
             fake_simple_button(0x2E);
             _r6iv_scr_intent_end(R6API_GUI_SETTLE_MS);
             return r6api_set(why, n, R6API_OK, "sent, state unknown");
+        }
         case R6SG_KEY:
         {
             if (!r6api_ast_ok) return r6api_set(why, n, R6API_UNRES, "R6 menu entry not resolved");   /* 5.3: no FAKE SET past the hulls */

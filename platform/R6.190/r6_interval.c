@@ -2993,7 +2993,7 @@ static void r6_iv_task(void * unused)
     }
 }
 
-TASK_CREATE("r6_iv_task", r6_iv_task, 0, 0x1a, 0x4000);
+TASK_CREATE("r6_iv_task", r6_iv_task, 0, 0x1a, 0x2000);   /* M16.1b: 8 KB (high-water 2,368 B camera, 1,696 B QEMU; impl_notes m16/m161b) */
 
 /* M10.2: read-only helpers for r6_propw.c (after r6_iv_task: iv_sample and the run state) */
 void _r6iv_sample(int now) { iv_sample(now); }

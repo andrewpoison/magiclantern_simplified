@@ -3623,6 +3623,15 @@ static void __attribute__((noinline)) lp_scr_log(struct lp_buf * b)
         _r6api_org_ring(i, &og);
         lp_printf(b, "scr.org[%d]=%d,%d,%d,%d,%d,%d\n", i, (int) og.t, og.task, og.org, og.cmd, (int) og.arg, (int) og.res);
     }
+    /* M16.1b (stage m16/m161b, eval_m161 F4): each lv.zoom press, Canon's lv_dispsize before it and after the wait */
+    lp_printf(b, "# scr.zoom[i]=t,want,before,after,ms\n");
+    struct r6api_zoom zm;
+    int nz = _r6api_zoom_ring(0, &zm);
+    for (int i = 0; i < nz; i++)
+    {
+        _r6api_zoom_ring(i, &zm);
+        lp_printf(b, "scr.zoom[%d]=%d,%d,%d,%d,%d\n", i, (int) zm.t, zm.want, zm.before, zm.after, zm.ms);
+    }
     const struct r6_iv_scr_cnt * j = _r6iv_scr_counts();
     lp_printf(b, "scr.job=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,ph%d\n", (int) j->posted, (int) j->taken, (int) j->cancelled, (int) j->abandoned,
         (int) j->expired, (int) j->busy, (int) j->late, (int) j->intent_wait, (int) _r6api_ast_ref(), (int) j->done, (int) j->refused, _r6iv_scr_phase());
@@ -4534,12 +4543,14 @@ static MENU_UPDATE_FUNC(lp_mem_update)
     lp_kb(a, sizeof(a), GetFreeMemForMalloc());
     if (m.s_am) lp_kb(c, sizeof(c), m.f_am); else snprintf(c, sizeof(c), "?");
     MENU_SET_VALUE("ML %s  AM %s", a, c);
+    /* M16.1b (stage m16/m161b, user wish 2026-10-24): the line within the 700 px of the help line (FONT_MED, worst case 646 px): without
+     * the age of mem.c's record and the last task's stack (both in the LVP log: snap.*, snap.stack_prev) */
     int n = 0;
     if (m.s_am)
     {
         if (m.s_max && m.s_max == m.s_am) lp_kb(d, sizeof(d), m.max_am);   /* the largest block only from f_am's call */
         else snprintf(d, sizeof(d), "?");
-        n += snprintf(t + n, sizeof(t) - n, "AM %s/%s %ds ago. ", c, d, (get_ms_clock() - m.t_am) / 1000);
+        n += snprintf(t + n, sizeof(t) - n, "AM %s/%s. ", c, d);
     }
     else n += snprintf(t + n, sizeof(t) - n, "AM not queried yet. ");
     const struct lp_bufsrc * f = lp_snap_res == LP_SR_NOLVP ? &lp_bs_lvp : &lp_bs_ast;
@@ -4552,9 +4563,6 @@ static MENU_UPDATE_FUNC(lp_mem_update)
         n += snprintf(t + n, sizeof(t) - n, "Last: LVP %dK %s, AST %dK %s.", lp_bs_lvp.size / 1024, lp_src_name(lp_bs_lvp.src),
             lp_bs_ast.size / 1024, lp_src_name(lp_bs_ast.src));
     else n += snprintf(t + n, sizeof(t) - n, "Last: no memory (%s %dK, %s).", lp_snap_res == LP_SR_NOLVP ? "LVP" : "AST", f->size / 1024, why);
-    if (lp_stack_last.size && n < (int) sizeof(t))
-        snprintf(t + n, sizeof(t) - n, " Stack %d.%dK/%dK.", (int) lp_stack_last.used / 1024, (int) (lp_stack_last.used % 1024) * 10 / 1024,
-            (int) lp_stack_last.size / 1024);
     MENU_SET_WARNING(MENU_WARN_INFO, "%s", t);
 }
 #endif
@@ -4572,13 +4580,15 @@ static MENU_UPDATE_FUNC(lp_sys_update)
         lp_sys_menu_n++;
     }
     const struct lp_sys * s = &lp_sys_menu;
-    char bt[32];
+    char bt[24];
     if (s->ok) MENU_SET_VALUE("largest %dkB  free %dkB", (int) (s->largest / 1024), (int) (s->sum / 1024));
     else MENU_SET_VALUE("unknown (%s)", lp_sys_why(s->why));
-    if (lp_sys_boot.ok) snprintf(bt, sizeof(bt), "Boot %dkB/%dkB.", (int) (lp_sys_boot.largest / 1024), (int) (lp_sys_boot.sum / 1024));
-    else snprintf(bt, sizeof(bt), "Boot unknown.");
-    MENU_SET_WARNING(MENU_WARN_INFO, "%d blocks, used %dkB/%dkB, peak %dkB, %d obj. %s Need %d B.", (int) s->nfree, (int) (s->used / 1024),
-        (int) ((LP_SYS_LEN - 8) / 1024), (int) (s->peak / 1024), (int) s->count, bt, LP_SYS_MIN);
+    /* M16.1b (stage m16/m161b, user wish 2026-10-24): a short line within the 700 px of the help line (FONT_MED, worst case 556 px);
+     * the full numbers (used, total, bytes) stay in the LVP log (snap.sys_*); need = LP_SYS_MIN rounded up (review B6: 12,304 B -> 13k) */
+    if (lp_sys_boot.ok) snprintf(bt, sizeof(bt), "%d/%dk", (int) (lp_sys_boot.largest / 1024), (int) (lp_sys_boot.sum / 1024));
+    else snprintf(bt, sizeof(bt), "?");
+    MENU_SET_WARNING(MENU_WARN_INFO, "%d blk, %d obj, peak %dk, boot %s, need %dk", (int) s->nfree, (int) s->count, (int) (s->peak / 1024),
+        bt, (LP_SYS_MIN + 1023) / 1024);
 }
 
 #endif
@@ -4628,15 +4638,15 @@ static struct menu_entry lp_menu[] = {
             {
                 .name   = "Snapshot memory",
                 .update = lp_mem_update,
-                .help   = "Free space as mem.c saw it at its last allocation (no extra Canon call).",
-                .help2  = "ML = malloc pool (keeps 256K), AM = Canon AllocateMemory heap (snapshot keeps 1M).",
+                .help   = "Free memory as mem.c saw it last (no extra Canon call).",            /* M16.1b: <= 700 px */
+                .help2  = "ML = malloc pool (keeps 256K), AM = Canon AllocateMemory.",
             },
             #ifdef CONFIG_R6_TASKMEM
             {
                 .name   = "Task memory",
                 .update = lp_sys_update,
-                .help   = "Canon task memory (sys_mem), read only: the snapshot task needs one free block >= 16kB.",
-                .help2  = "Below that: \"no task memory\" instead of Err 70. unknown = as M14.1b.",
+                .help   = "Canon task memory (sys_mem), read only. need: log snapshot.",        /* M16.1b: <= 700 px */
+                .help2  = "Below need: \"no task memory\" instead of Err 70.",
             },
             #endif
             #ifdef CONFIG_R6_TLOG
